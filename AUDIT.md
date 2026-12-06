@@ -1,5 +1,9 @@
 # AUDIT.md — cycles-spring-ai-starter
 
+## 2026-12-06 — Dependabot dependency review
+
+PRs #129 and #130 align the demo and starter on Maven Flatten Plugin 1.10.0 for POM generation.
+
 ## 2026-11-25 - Dependabot dependency review
 
 PRs #123 and #126 align the demo and starter on the Spring AI 2.1.0 BOM. CI verifies and installs the starter on Java 21, then compiles the demo against it. PR #122 pins the Scorecard action to the upstream v2.6.0 commit.
