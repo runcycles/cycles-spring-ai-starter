@@ -231,14 +231,14 @@ class CyclesBudgetLifecycleDurableCommitTest {
         assertThat(body).containsEntry("subject", createBody.get("subject"));
         assertThat(body).containsEntry("action", createBody.get("action"));
         assertThat(body).containsEntry("actual", wireCommit.getValue().getActual().toMap());
-        // Recovery markers; no overage_policy (spec default ALLOW_IF_AVAILABLE never
-        // rejects — the right bias for spend that already happened).
+        // Recovery markers; explicit ALLOW_IF_AVAILABLE so an inherited budget/tenant REJECT
+        // (runtime 0.1.25.19 resolution) cannot refuse spend that already happened.
         @SuppressWarnings("unchecked")
         Map<String, Object> metadata = (Map<String, Object>) body.get("metadata");
         assertThat(metadata)
                 .containsEntry("recovered_reservation_id", "res-expired")
                 .containsEntry("recovery_reason", "commit_after_reservation_expired");
-        assertThat(body).doesNotContainKey("overage_policy");
+        assertThat(body).containsEntry("overage_policy", "ALLOW_IF_AVAILABLE");
         // No metrics configured on the starter's commits — key must be absent, not null.
         assertThat(body).doesNotContainKey("metrics");
     }

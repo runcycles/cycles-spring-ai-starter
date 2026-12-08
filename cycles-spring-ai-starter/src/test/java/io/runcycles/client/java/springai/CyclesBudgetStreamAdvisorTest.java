@@ -201,6 +201,21 @@ class CyclesBudgetStreamAdvisorTest {
     // ---- Reservation denial --------------------------------------------
 
     @Test
+    void live409DenialSurfacesAsOnErrorEvenWhenFailOpen() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "frozen", Map.of("error", "BUDGET_FROZEN")));
+
+        StepVerifier.create(advisor.adviseStream(request, chain))
+                .expectErrorSatisfies(error -> {
+                    assertThat(error).isInstanceOf(CyclesBudgetDeniedException.class);
+                    assertThat(((CyclesBudgetDeniedException) error).getReasonCode()).isEqualTo("BUDGET_FROZEN");
+                })
+                .verify();
+        verifyNoInteractions(chain);
+    }
+
+    @Test
     void reserveDenySurfacesAsOnErrorOnSubscription() {
         // Because the whole adviseStream pipeline is wrapped in Flux.defer, the reserve
         // happens at subscription time, not at assembly time. A denial therefore surfaces

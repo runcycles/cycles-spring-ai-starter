@@ -16,7 +16,7 @@ Per-call lifecycle: **reserve → call → commit** on success, **reserve → ca
 <dependency>
     <groupId>io.runcycles</groupId>
     <artifactId>cycles-spring-ai-starter</artifactId>
-    <version>0.4.0</version>
+    <version>0.4.1</version>
 </dependency>
 ```
 
@@ -40,7 +40,7 @@ cycles.spring-ai:
   estimate-unit: USD_MICROCENTS        # also accepts TOKENS, CREDITS, RISK_POINTS
   action-kind: llm.chat
   action-name: spring-ai-chat
-  fail-open: false                     # true = log + proceed on RESERVE transport errors
+  fail-open: false                     # true = log + proceed on RESERVE failures; 409 denials still block
                                        # (failed COMMITs are retried durably in both modes)
 ```
 
@@ -130,7 +130,7 @@ The bean is auto-configured but NOT auto-attached — applying a convention has 
 | 2xx | Success. |
 | Transport error / 5xx / 429 (incl. bodyless) / retryable error code | Scheduled on the retry engine (429's `Retry-After` honored). Never thrown — in BOTH `fail-open` modes; durability owns transient failures now. |
 | 401 / 403 | Error-logged and journaled for replay after credentials are fixed. Never released, never thrown. |
-| `RESERVATION_EXPIRED` or raw 410 status (bodyless/mangled body) | The server already returned the reserved budget to the pool; the spend is recovered via `POST /v1/events` (same idempotency key, `recovered_reservation_id` + `recovery_reason` metadata, original subject/action). |
+| `RESERVATION_EXPIRED` or raw 410 status (bodyless/mangled body) | The server already returned the reserved budget to the pool; a `POST /v1/events` recovery is scheduled on the retry engine (same idempotency key, `recovered_reservation_id` + `recovery_reason` metadata, original subject/action, explicit `overage_policy=ALLOW_IF_AVAILABLE` since 0.4.1, so an inherited budget or tenant `REJECT` cannot refuse it). The server may cap the charge to the remaining balance (down to zero, marking the scope over-limit), and a frozen or closed budget or a closed tenant can still reject the event. |
 | `RESERVATION_FINALIZED` / `IDEMPOTENCY_MISMATCH` | Warn only. |
 | Other genuine 4xx rejections | The reservation is released best-effort with reason `commit_rejected_<code>` (the server refused the commit, so the held budget is returned), then the only place `fail-open` still applies to commits: fail-open logs, fail-closed throws `IllegalStateException`. Same behavior at all three commit sites (call advisor, stream advisor, tool callback) — no site releases a second time. |
 | Any other status (e.g. a 3xx from a proxy) | Unclassifiable — warn only; no throw, no schedule, no release. |
@@ -199,7 +199,7 @@ All known limitations from v0.1.0 are addressed:
 | `cycles.spring-ai.estimate-unit` | `USD_MICROCENTS` | Unit for the estimate. Cycles `Unit` enum values: `USD_MICROCENTS`, `TOKENS`, `CREDITS`, `RISK_POINTS`. |
 | `cycles.spring-ai.action-kind` | `llm.chat` | Action.kind label reported to Cycles. |
 | `cycles.spring-ai.action-name` | `spring-ai-chat` | Action.name label reported to Cycles. |
-| `cycles.spring-ai.fail-open` | `false` | When true, RESERVE transport errors against Cycles are logged and the LLM call proceeds. Budget denials are always surfaced. Since 0.4.0 this only governs the reserve side and genuine 4xx commit rejections — transient/auth/expired commit failures are retried durably by the `CommitRetryEngine` in both modes (see "Commit durability"). Retry/journal knobs live under `cycles.retry.*` / `cycles.journal.*` (owned by `cycles-client-java-spring`). |
+| `cycles.spring-ai.fail-open` | `false` | When true, RESERVE failures that are not denials (transport errors, 5xx, and other non-409 HTTP failures such as 404, plus 409 `IDEMPOTENCY_MISMATCH`) are logged and the LLM call proceeds. Budget denials are always surfaced: a reserve HTTP 409 (other than `IDEMPOTENCY_MISMATCH`) throws `CyclesBudgetDeniedException` in both modes (since 0.4.1). Limitation: `cycles-client-java-spring` 0.3.3 reports a 409 whose body cannot be decoded as JSON (truncated, or replaced by a proxy) as a transport error, so under `fail-open=true` such a response still proceeds. Since 0.4.0 this only governs the reserve side and genuine 4xx commit rejections — transient/auth/expired commit failures are retried durably by the `CommitRetryEngine` in both modes (see "Commit durability"). Retry/journal knobs live under `cycles.retry.*` / `cycles.journal.*` (owned by `cycles-client-java-spring`). |
 | `cycles.spring-ai.input-cost-per-token` | `0` | Per-input-token cost in the estimate unit. When set (with `output-cost-per-token`), the advisor commits actual token-based cost instead of the estimate. Example: `250` (= $2.50/1M tokens for OpenAI gpt-4o input, since 1 USD = 100,000,000 USD_MICROCENTS). |
 | `cycles.spring-ai.output-cost-per-token` | `0` | Per-output-token cost. Example: `1000` (= $10.00/1M tokens for OpenAI gpt-4o output). |
 | `cycles.spring-ai.estimate-from-prompt` | `false` | When `true` and at least one cost-per-token rate is set, sizes the pre-call reservation from the prompt char count (`chars / 4` × combined rate). Falls back to `default-estimate` when the prompt is empty or rates are zero. |

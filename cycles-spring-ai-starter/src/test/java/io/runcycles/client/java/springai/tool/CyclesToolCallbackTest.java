@@ -174,6 +174,21 @@ class CyclesToolCallbackTest {
         verify(delegate, never()).call(anyString(), any(ToolContext.class));
     }
 
+    @Test
+    void live409DenialThrowsAndSkipsToolInvocationEvenWhenFailOpen() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "debt", Map.of("error", "DEBT_OUTSTANDING")));
+
+        assertThatThrownBy(() -> gatedTool.call("input"))
+                .isInstanceOf(CyclesBudgetDeniedException.class)
+                .satisfies(ex -> assertThat(((CyclesBudgetDeniedException) ex).getReasonCode())
+                        .isEqualTo("DEBT_OUTSTANDING"));
+
+        verify(delegate, never()).call(anyString());
+        verify(delegate, never()).call(anyString(), any(ToolContext.class));
+    }
+
     // ---- Tool failure → release ------------------------------------------
 
     @Test
