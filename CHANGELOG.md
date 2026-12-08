@@ -5,6 +5,15 @@ All notable changes to `cycles-spring-ai-starter` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] — 2026-12-08
+
+### Fixed
+
+- **Live budget denials are now enforced.** A live reservation is denied with HTTP 409 (`BUDGET_EXCEEDED`, `BUDGET_FROZEN`, `BUDGET_CLOSED`, `OVERDRAFT_LIMIT_EXCEEDED`, `DEBT_OUTSTANDING`, `TENANT_CLOSED`), not with a 2xx `decision=DENY`, which only dry_run and decide return. 0.4.0 and earlier sent every non-2xx reserve response to the fail-open handling, so with `fail-open=true` a denied chat call, stream or tool call ran with no reservation, and with `fail-open=false` it threw `IllegalStateException` instead of `CyclesBudgetDeniedException`. Every reserve 409 that reaches the starter as a 409 now throws `CyclesBudgetDeniedException` (reason code = the server's `error`) whatever `fail-open` says, across the call advisor, stream advisor and tool callback. The exception: `IDEMPOTENCY_MISMATCH`, a client defect that keeps the HTTP-failure handling. A 409 with an unknown or missing error code is also treated as a denial, so an unrecognized conflict cannot run the call unbudgeted.
+- **Expired-commit fallback event sends `overage_policy=ALLOW_IF_AVAILABLE`.** The `POST /v1/events` body built after `RESERVATION_EXPIRED` used to omit the policy, relying on the old spec default. Since cycles-protocol runtime 0.1.25.19 an omitted policy inherits the budget's or tenant's `commit_overage_policy`, so a `REJECT` setting with insufficient funds would have refused spend that already happened.
+- **Behaviour change:** applications with `fail-open=true` that hit a budget limit now get `CyclesBudgetDeniedException` instead of an unbudgeted call. Applications with `fail-open=false` that caught `IllegalStateException` for denials should catch `CyclesBudgetDeniedException`, as the README always documented. `getScopePath()` is null for 409 denials because the error body does not carry the scope.
+- **Known limitation:** `cycles-client-java-spring` 0.3.3 reports a 409 whose body cannot be decoded as JSON (truncated, or replaced by a proxy) as a transport error with status -1, so under `fail-open=true` that response still proceeds. The fix belongs in the client library.
+
 ## [0.4.0] — 2026-07-27
 
 Fixes the commit-durability defect: `CyclesBudgetLifecycle.commitOrFailOpen(...)` made ONE synchronous commit attempt — under the default `fail-open=true`-style handling any failure was logged and swallowed (spend silently under-counted), under `fail-open=false` it threw `IllegalStateException` — and it never inspected error codes, so `RESERVATION_EXPIRED` (where the server has ALREADY returned the reserved budget to the pool) was dropped like any other failure. A commit records spend that already happened; dropping it is an accounting bug.

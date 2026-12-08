@@ -226,6 +226,10 @@ public final class CyclesBudgetLifecycle {
         }
 
         if (!response.is2xx()) {
+            CyclesBudgetDeniedException denial = liveDenial(response);
+            if (denial != null) {
+                throw denial;
+            }
             return handleReserveHttpFailure(response);
         }
 
@@ -251,6 +255,39 @@ public final class CyclesBudgetLifecycle {
             return handleReserveHttpFailure(response);
         }
         return new ActiveReservation(reservationId, req);
+    }
+
+    /**
+     * A live reservation is denied with HTTP 409 (cycles-protocol-v0 ERROR SEMANTICS:
+     * BUDGET_EXCEEDED, BUDGET_FROZEN, BUDGET_CLOSED, OVERDRAFT_LIMIT_EXCEEDED,
+     * DEBT_OUTSTANDING, TENANT_CLOSED), not with a 2xx {@code decision=DENY}, which only
+     * dry_run and decide return. A denial is a deliberate budget decision, so it is
+     * surfaced as {@link CyclesBudgetDeniedException} whatever {@code fail-open} says.
+     *
+     * <p>Every 409 except {@code IDEMPOTENCY_MISMATCH} counts as a denial, including one
+     * with an unknown or missing error code: a denied attempt must not proceed without a
+     * reservation, and letting an unrecognized code fall through to fail-open would let
+     * the call run unbudgeted. (The caller may still retry later; some denials, such as
+     * OVERDRAFT_LIMIT_EXCEEDED, can clear.)
+     * {@code IDEMPOTENCY_MISMATCH} is a client defect (key reused with a different body),
+     * so it keeps the HTTP-failure handling.
+     *
+     * @return the denial to throw, or null when the response is not a live denial.
+     */
+    private static CyclesBudgetDeniedException liveDenial(CyclesResponse<Map<String, Object>> response) {
+        if (response.getStatus() != 409) {
+            return null;
+        }
+        String errorCode = response.getBodyAttributeAsString("error");
+        if ("IDEMPOTENCY_MISMATCH".equals(errorCode)) {
+            return null;
+        }
+        String message = response.getBodyAttributeAsString("message");
+        return new CyclesBudgetDeniedException(
+                "Cycles denied Spring AI call: reason=" + errorCode
+                        + (message != null ? " message=" + message : ""),
+                errorCode,
+                null);
     }
 
     private ActiveReservation handleReserveTransportFailure(RuntimeException cause) {
@@ -410,9 +447,10 @@ public final class CyclesBudgetLifecycle {
      * <p>Reuses the commit's idempotency key — the event idempotency namespace is
      * separate, so journal replays across JVM restarts stay exactly-once. Carries the
      * subject/action the reservation was attributed to, plus recovery markers in
-     * metadata. Deliberately omits {@code overage_policy}: the spec default
-     * ALLOW_IF_AVAILABLE never rejects, which is the right bias when the spend has
-     * already happened.
+     * metadata. Sends {@code overage_policy=ALLOW_IF_AVAILABLE} explicitly: it never
+     * rejects for insufficient funds, which is the right bias when the spend has already
+     * happened. Since cycles-protocol runtime 0.1.25.19 an omitted policy inherits the
+     * budget's or tenant's policy, which could be REJECT.
      */
     @SuppressWarnings("unchecked")
     private static Map<String, Object> buildEventFallbackBody(String reservationId,
@@ -431,6 +469,7 @@ public final class CyclesBudgetLifecycle {
         body.put("action", createBody.get("action"));
         body.put("actual", commitBody.get("actual"));
         body.put("metadata", metadata);
+        body.put("overage_policy", "ALLOW_IF_AVAILABLE");
         if (commitBody.containsKey("metrics")) {
             body.put("metrics", commitBody.get("metrics"));
         }

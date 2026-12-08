@@ -14,6 +14,8 @@ import io.runcycles.client.java.springai.tokenizer.CharsPerTokenEstimator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -206,6 +208,90 @@ class CyclesBudgetAdvisorTest {
         verifyNoInteractions(chain);
         verify(cyclesClient, never()).releaseReservation(anyString(), any(ReleaseRequest.class));
         verify(cyclesClient, never()).commitReservation(anyString(), any(CommitRequest.class));
+    }
+
+    // ---- Live 409 denials (cycles-protocol-v0 ERROR SEMANTICS) ------------
+
+    @ParameterizedTest(name = "{0} fail-open={1}")
+    @CsvSource({
+            "BUDGET_EXCEEDED, false", "BUDGET_EXCEEDED, true",
+            "BUDGET_FROZEN, false", "BUDGET_FROZEN, true",
+            "BUDGET_CLOSED, false", "BUDGET_CLOSED, true",
+            "OVERDRAFT_LIMIT_EXCEEDED, false", "OVERDRAFT_LIMIT_EXCEEDED, true",
+            "DEBT_OUTSTANDING, false", "DEBT_OUTSTANDING, true",
+            "TENANT_CLOSED, false", "TENANT_CLOSED, true"
+    })
+    void live409DenialThrowsDeniedRegardlessOfFailOpen(String errorCode, boolean failOpen) {
+        springAiProperties.setFailOpen(failOpen);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "denied", Map.of(
+                        "error", errorCode, "message", "denied by budget", "request_id", "req-1")));
+
+        assertThatThrownBy(() -> advisor.adviseCall(request, chain))
+                .isInstanceOf(CyclesBudgetDeniedException.class)
+                .hasMessageContaining(errorCode)
+                .satisfies(ex -> assertThat(((CyclesBudgetDeniedException) ex).getReasonCode())
+                        .isEqualTo(errorCode));
+
+        verifyNoInteractions(chain);
+        verify(cyclesClient, never()).commitReservation(anyString(), any(CommitRequest.class));
+        verify(cyclesClient, never()).releaseReservation(anyString(), any(ReleaseRequest.class));
+    }
+
+    @Test
+    void live409WithoutErrorCodeIsStillADenialWhenFailOpen() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "conflict", null));
+
+        assertThatThrownBy(() -> advisor.adviseCall(request, chain))
+                .isInstanceOf(CyclesBudgetDeniedException.class)
+                .satisfies(ex -> assertThat(((CyclesBudgetDeniedException) ex).getReasonCode()).isNull());
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void live409WithUnknownErrorCodeIsADenialPreservingTheCode() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "quota", Map.of("error", "ACTION_QUOTA_EXCEEDED")));
+
+        assertThatThrownBy(() -> advisor.adviseCall(request, chain))
+                .isInstanceOf(CyclesBudgetDeniedException.class)
+                .satisfies(ex -> assertThat(((CyclesBudgetDeniedException) ex).getReasonCode())
+                        .isEqualTo("ACTION_QUOTA_EXCEEDED"));
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void idempotencyMismatch409KeepsHttpFailureHandlingWhenFailClosed() {
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "mismatch", Map.of("error", "IDEMPOTENCY_MISMATCH")));
+
+        assertThatThrownBy(() -> advisor.adviseCall(request, chain))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("409");
+        verifyNoInteractions(chain);
+    }
+
+    @Test
+    void idempotencyMismatch409ProceedsWhenFailOpen() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(409, "mismatch", Map.of("error", "IDEMPOTENCY_MISMATCH")));
+        when(chain.nextCall(request)).thenReturn(response);
+
+        assertThat(advisor.adviseCall(request, chain)).isSameAs(response);
+    }
+
+    @Test
+    void non409ClientErrorKeepsFailOpenHandling() {
+        springAiProperties.setFailOpen(true);
+        when(cyclesClient.createReservation(any(ReservationCreateRequest.class)))
+                .thenReturn(CyclesResponse.httpError(404, "not found", Map.of("error", "NOT_FOUND")));
+        when(chain.nextCall(request)).thenReturn(response);
+
+        assertThat(advisor.adviseCall(request, chain)).isSameAs(response);
     }
 
     // ---- Reserve fail-open / fail-closed --------------------------------
