@@ -1,5 +1,13 @@
 # AUDIT.md — cycles-spring-ai-starter
 
+## 2026-12-09 — Client 0.3.4: unreadable error bodies keep their status (0.4.2)
+
+**Problem.** The 0.4.1 entry below left one gap: `cycles-client-java-spring` 0.3.3 turned an error response whose body was not JSON into a transport error with status -1, so a reserve 409 from a proxy page or a truncated body skipped `liveDenial` and, under `fail-open=true`, ran the call unbudgeted.
+
+**Change.** The client was fixed in cycles-spring-boot-starter 0.3.4 (PR #152): such a response keeps its HTTP status, carries the stand-in body `{"error": "UNKNOWN"}` (`RESERVATION_EXPIRED` for a 410) and reports `isBodyUnreadable()`. This release bumps the dependency to 0.3.4; no starter code changes. `liveDenial` already treats any 409 except `IDEMPOTENCY_MISMATCH` as a denial, so the reason code is `UNKNOWN`. On commit, `UNKNOWN` is a retryable code, so an unreadable 409, 400 or 404 is scheduled for durable retry instead of the genuine-4xx release path, and an unreadable 410 reaches the event fallback through its `RESERVATION_EXPIRED` stand-in. An unreadable 2xx is still a transport error, as before.
+
+**Tests.** New `CyclesBudgetLifecycleUnreadableBodyTest` runs the real `DefaultCyclesClient` against `MockWebServer`: an HTML 409 and a truncated-JSON 409 on reserve throw `CyclesBudgetDeniedException` under `fail-open=true`; an HTML 500 on reserve keeps fail-open handling; an HTML 410 on commit schedules the event fallback with no release; an HTML 409 on commit schedules a retry with no release. 208 tests pass; instruction coverage 97.0%, line coverage 97.2%. Version 0.4.2.
+
 ## 2026-12-08 — Enforce live 409 budget denials (0.4.1)
 
 **Problem.** `CyclesBudgetLifecycle.reserveOrFailOpen` recognised a denial only as a 2xx body with `decision=DENY`. Per cycles-protocol-v0 ERROR SEMANTICS a live reservation is denied with HTTP 409 and `error` = `BUDGET_EXCEEDED`, `BUDGET_FROZEN`, `BUDGET_CLOSED`, `OVERDRAFT_LIMIT_EXCEEDED`, `DEBT_OUTSTANDING` or `TENANT_CLOSED`; 2xx `DENY` comes only from dry_run and decide. Every 409 therefore went to `handleReserveHttpFailure`: under `fail-open=true` the model or tool call ran with no reservation (an enforcement bypass), under `fail-open=false` it threw `IllegalStateException` instead of the documented `CyclesBudgetDeniedException`. The existing tests mocked only the 2xx `DENY` shape. Found by the docs-vs-implementation review (finding C2).

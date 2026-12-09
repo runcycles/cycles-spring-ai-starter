@@ -5,6 +5,13 @@ All notable changes to `cycles-spring-ai-starter` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] — 2026-12-09
+
+### Fixed
+
+- **A reserve 409 with an unreadable body is a denial.** The starter now depends on `cycles-client-java-spring` 0.3.4, which keeps the HTTP status of an error response whose body cannot be decoded as JSON (a proxy's HTML page, a truncated body) and sets error code `UNKNOWN` (`RESERVATION_EXPIRED` for a 410). Such a 409 now throws `CyclesBudgetDeniedException` with reason code `UNKNOWN` in both `fail-open` modes; with 0.4.1 it was a transport error, so `fail-open=true` ran the call unbudgeted. On commit, an unreadable 410 recovers through the `POST /v1/events` fallback, and other unreadable non-2xx commit responses, including 401 and 403, are retried durably rather than released; because `UNKNOWN` is a retryable code, they log the transient-failure warning, not the authentication error.
+- Client 0.3.4 also sends `overage_policy=ALLOW_IF_AVAILABLE` on the expired-commit fallback event it builds for `@Cycles`; this starter has sent it on its own fallback events since 0.4.1.
+
 ## [0.4.1] — 2026-12-08
 
 ### Fixed
