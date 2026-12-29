@@ -41,15 +41,18 @@ import org.springframework.context.annotation.Bean;
  * ordering hint, auto-config evaluation order is non-deterministic and the integration
  * could silently fail to wire on some classpath orderings.
  *
- * <p>Wires two beans:
+ * <p>The main beans:
  * <ul>
- *   <li>{@link CyclesBudgetAdvisor} — the call advisor itself.</li>
- *   <li>{@link ChatClientCustomizer} — applies the advisor to the auto-configured
- *       {@link ChatClient.Builder} via {@code builder.defaultAdvisors(advisor)}. Spring AI's
+ *   <li>{@link CyclesBudgetAdvisor} and {@link CyclesBudgetStreamAdvisor} — the call and
+ *       stream advisors.</li>
+ *   <li>{@link ChatClientCustomizer} — applies both advisors to the auto-configured
+ *       {@link ChatClient.Builder} via {@code builder.defaultAdvisors(...)}. Spring AI's
  *       {@code ChatClientAutoConfiguration} discovers customizer beans and invokes them
- *       on the builder it creates, which is how the advisor actually gets attached to every
- *       {@code ChatClient} produced from that builder. Registering only the {@code CallAdvisor}
- *       bean does NOT attach it — Spring AI does not auto-discover advisors.</li>
+ *       on the builder it creates, which is how the advisors actually get attached to every
+ *       {@code ChatClient} produced from that builder. Registering only the advisor beans
+ *       does NOT attach them — Spring AI does not auto-discover advisors.</li>
+ *   <li>{@link CyclesToolGate} — wraps the tools the application chooses to gate.</li>
+ *   <li>{@link CyclesChatClientObservationConvention} — adds Cycles tags to chat traces.</li>
  * </ul>
  */
 @AutoConfiguration
@@ -299,8 +302,10 @@ public class CyclesSpringAiAutoConfiguration {
     /**
      * Cycles-aware observation convention bean for chat-client traces. Adds
      * low-cardinality attribution tags (tenant, workspace, app, action kind/name)
-     * to Spring AI ChatClient observations. NOT auto-attached to ChatClient.Builder —
-     * applying it is a user decision (cross-cutting trace visibility).
+     * to Spring AI ChatClient observations. Spring AI attaches it to the
+     * auto-configured ChatClient.Builder when it is the only or the primary
+     * {@code ChatClientObservationConvention} bean. To leave these tags off, provide
+     * another convention as a {@code @Primary} bean.
      *
      * @param cyclesProperties   SDK-level configuration.
      * @param springAiProperties Spring AI integration configuration.

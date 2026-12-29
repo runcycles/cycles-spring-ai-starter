@@ -5,6 +5,23 @@ All notable changes to `cycles-spring-ai-starter` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.3] — 2026-12-29
+
+### Fixed
+
+- **Starts on Spring Boot 4 with any model provider.** The starter now depends on `cycles-client-java-spring` 0.3.5, which declares the Jackson 2 library it uses. Spring Boot 4 brings in Jackson 3 instead, so with 0.4.2 an application started only if another library, such as Spring AI's OpenAI module, happened to bring in Jackson 2. With Spring AI's Ollama module it failed at startup with `ClassNotFoundException: com.fasterxml.jackson.core.type.TypeReference`.
+
+No starter behaviour or configuration changed, and applications on Spring Boot 3.5 behave as before.
+
+### Documentation
+
+- **Cycles tags are on chat traces by default.** The README said to attach `CyclesChatClientObservationConvention` with a builder method that Spring AI does not have. Spring AI attaches the bean by itself, so traces from the auto-configured `ChatClient.Builder` carry the Cycles tags, including the tenant and the reservation ID. The README now says so and shows how to turn them off.
+
+### Internal
+
+- CI runs the compiled classes on Spring Boot 3.5 with Spring AI 1.0 and 1.1, and on Spring Boot 4.0, 4.1 and 4.2 with Spring AI 2.x. The README lists the supported pairs.
+- The demo application moves to Spring Boot 4.2.1. It could not start since its move to Spring AI 2.x, which needs Spring Boot 4. CI only compiled it; it now also runs the demo's startup test.
+
 ## [0.4.2] — 2026-12-09
 
 ### Fixed

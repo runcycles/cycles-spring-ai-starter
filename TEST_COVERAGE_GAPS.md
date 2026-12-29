@@ -2,15 +2,18 @@
 
 This file tracks known coverage shortfalls against the project's **95%-or-higher coverage rule** (see [CLAUDE.md](./CLAUDE.md)). Entries are removed as gaps are closed.
 
-## Current state (0.3.1-dev)
+## Current state (0.4.3)
 
-- Library bundle (`cycles-spring-ai-starter`): **100% instruction coverage, 100% branch coverage**. Latest `mvn -B clean verify`: 0 missed / 1444 covered instructions, 0 missed / 136 covered branches across 12 classes.
-- Demo module (`cycles-spring-ai-demo`): not subject to the rule (not published).
-- Test count: ~150 tests across 11 test files (5 source-package tests + 6 in subpackages).
+- Library (`cycles-spring-ai-starter`): **97.0% instruction, 97.2% line and 98.3% branch coverage**, from 208 tests in 14 test files. The build fails below 95% instruction coverage.
+- Demo module (`cycles-spring-ai-demo`): not subject to the rule (not published). CI runs its startup test.
 
-Every class is at 100% / 100%:
+Classes below 100%, by missed instructions:
 
-- `CyclesSpringAiProperties`, `CyclesBudgetDeniedException`, `PropertiesSubjectResolver`, `CharsPerTokenEstimator`, `JtokkitPromptTokenEstimator`, `CyclesToolGate`, `CyclesToolCallback`, `CyclesBudgetLifecycle`, `CyclesBudgetAdvisor`, `CyclesBudgetStreamAdvisor`, `CyclesChatClientObservationConvention`, `CyclesSpringAiAutoConfiguration` — all 100% on both instruction and branch counters.
+| Class | Missed | Total |
+|---|---|---|
+| `CyclesBudgetStreamAdvisor` | 24 | 162 |
+| `CyclesToolCallback` | 18 | 134 |
+| `CyclesBudgetLifecycle` | 13 (and 3 branches) | 798 |
 
 ## How the previously-documented gaps were closed (post-0.3.0)
 

@@ -19,13 +19,14 @@
              reads the same ${revision} so its dependency on the starter (below) and
              its own <version> bump in lockstep with the starter. Keep this default
              aligned with .mvn/maven.config. -->
-        <revision>0.4.2</revision>
+        <revision>0.4.3</revision>
 
         <java.version>21</java.version>
         <maven.compiler.source>21</maven.compiler.source>
         <maven.compiler.target>21</maven.compiler.target>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <spring.boot.version>3.5.16</spring.boot.version>
+        <!-- Spring AI 2.x needs Spring Boot 4. The starter itself is built on 3.5. -->
+        <spring.boot.version>4.2.1</spring.boot.version>
         <spring.ai.version>2.1.1</spring.ai.version>
         <!-- Mirrors the starter pom's Netty override. See the canonical comment there for
              the full GHSA list and why the netty-bom must be imported (Spring Boot's BOM

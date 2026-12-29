@@ -40,20 +40,10 @@ import java.util.Map;
  * intentionally kept off the low-cardinality metrics path. Set the property to false
  * to omit it (e.g. when your tracing backend charges by unique tag-value combinations).
  *
- * <p>Opt-in by applying to a ChatClient via the builder, or by registering this bean
- * as the application's default convention:
- *
- * <pre>{@code
- * @Autowired CyclesChatClientObservationConvention cyclesConvention;
- *
- * ChatClient client = chatClientBuilder
- *     .observationConvention(cyclesConvention)
- *     .build();
- * }</pre>
- *
- * <p>The bean is auto-configured but NOT auto-attached to the ChatClient.Builder —
- * applying an observation convention has cross-cutting visibility implications that
- * should be a user decision rather than a default.
+ * <p>The starter registers this class as a bean, and Spring AI attaches it to the
+ * auto-configured {@code ChatClient.Builder} when it is the only or the primary
+ * {@code ChatClientObservationConvention} bean. To leave these tags off, provide another
+ * convention as a {@code @Primary} bean.
  */
 public class CyclesChatClientObservationConvention extends DefaultChatClientObservationConvention {
 

@@ -21,10 +21,10 @@ The project receives contributions from:
 | Issue triage | Project lead | 5 business days for first response |
 | PR review | Project lead | 3 business days for initial review |
 | Security disclosures | See [SECURITY.md](https://github.com/runcycles/.github/blob/main/SECURITY.md) | 48h acknowledgment, 5 business days assessment |
-| Release cuts | Project lead | Maven Central publish via `publish.yaml` workflow on tag |
+| Release cuts | Project lead | Maven Central publish via the `publish.yaml` workflow when a GitHub release is created (a bare tag does not publish) |
 | Dependency updates | Dependabot + project lead | Auto-merge on patch updates passing CI; manual review on minor/major |
-| Spring Boot version bumps | Project lead | Periodic patch bumps within Spring Boot 3.x line; major (4.x) bumps require explicit scope review |
-| Spring AI version bumps | Project lead | Track Spring AI 1.x line; 2.x bumps require explicit API review |
+| Spring Boot version bumps | Project lead | The starter stays on the 3.x line, because a 4.x base would move some Gradle applications on Spring Boot 3 to 4. The demo uses the Spring Boot version that its Spring AI version needs |
+| Spring AI version bumps | Project lead | Build on the current 2.x release; the compatibility job must keep passing on 1.0 and 1.1 |
 
 ## Becoming a maintainer
 
