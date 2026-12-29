@@ -1,5 +1,17 @@
 # AUDIT.md — cycles-spring-ai-starter
 
+## 2026-12-29 — Client 0.3.5: starts on Spring Boot 4 without another source of Jackson 2 (0.4.3)
+
+**Problem.** `cycles-client-java-spring` 0.3.4 uses Jackson 2 classes without declaring the dependency. Spring Boot 4 brings in Jackson 3, so this starter failed at startup there unless another library supplied Jackson 2. Spring AI's OpenAI and Anthropic modules do; its Ollama module does not.
+
+**Change.** The client dependency moves to 0.3.5 (cycles-spring-boot-starter #155), which declares `jackson-databind`. No starter code changes. The starter stays built on Spring Boot 3.5.16: a 4.x base would move Gradle applications on Spring Boot 3 that use a plain `platform(...)` BOM to Spring Boot 4. The cost is that Dependabot alert GHSA-qrf8-rpgm-gx6r stays open; it concerns Spring Security request matchers, which this starter does not use.
+
+**Found on the way.** The demo could not start: it combined Spring Boot 3.5.16 with Spring AI 2.1.1, which needs Spring Boot 4, and CI only compiled it. It moves to Spring Boot 4.2.1 and CI runs its startup test. One integration test mocked `ChatModel.getOptions()`, which Spring AI 1.x does not have, so it could not run there; it now uses the existing stub class.
+
+The README and Javadoc said the observation convention had to be applied by hand, with `ChatClient.Builder.observationConvention(...)`. No supported Spring AI version has that method, and Spring AI attaches the bean by itself, so Cycles tags, including the tenant and reservation ID, have been on traces by default. The behaviour is unchanged; the text now describes it and shows how to turn the tags off. Checked in applications on Spring Boot 3.5.16 and 4.2.1, with and without the opt-out.
+
+**Tests.** The same compiled classes pass all 208 tests on Spring Boot 3.5.16 with Spring AI 1.0.9 and 1.1.8, 4.0.11 with 2.0.4, and 4.1.4 and 4.2.1 with 2.1.1. A new CI job runs these pairs. Outside the repository, a packaged application on each pair made a call, a stream and a denied call against a stub Cycles and OpenAI server: the first two were reserved and committed, and the denied one never reached the model. With Spring AI's Ollama module on Spring Boot 4.2.1, an application fails at startup with 0.4.2 and starts with 0.4.3.
+
 ## 2026-12-09 — Client 0.3.4: unreadable error bodies keep their status (0.4.2)
 
 **Problem.** The 0.4.1 entry below left one gap: `cycles-client-java-spring` 0.3.3 turned an error response whose body was not JSON into a transport error with status -1, so a reserve 409 from a proxy page or a truncated body skipped `liveDenial` and, under `fail-open=true`, ran the call unbudgeted.
@@ -94,7 +106,7 @@ The Spring AI starter does not own its own protocol — it delegates to the Cycl
 | Lifecycle helper (internal API) | `io.runcycles.client.java.springai.advisor.CyclesBudgetLifecycle` | Promoted to `public` from package-private so the new tool package can reuse the reserve / commit / release plumbing. Marked **internal API** in javadoc — surface may change between minor releases |
 | Tool callback decorator | `io.runcycles.client.java.springai.tool.CyclesToolCallback` | Spring AI `ToolCallback` wrapper that reserves / commits / releases per tool invocation. Reports `tool.call` / `spring-ai-tool:<name>` action labels (configurable). Commits `default-estimate` as actual (no usage data from tools) |
 | Tool gate factory | `io.runcycles.client.java.springai.tool.CyclesToolGate` | Auto-configured factory: users call `cyclesToolGate.wrap(myTool)` to opt in to per-tool gating. Not auto-applied to tools |
-| Observation convention | `io.runcycles.client.java.springai.observation.CyclesChatClientObservationConvention` | Extends Spring AI's `DefaultChatClientObservationConvention` to append low-cardinality `cycles.*` attribution tags to chat-client traces. Auto-configured as a bean but not auto-attached — users apply via `chatClientBuilder.observationConvention(...)` |
+| Observation convention | `io.runcycles.client.java.springai.observation.CyclesChatClientObservationConvention` | Extends Spring AI's `DefaultChatClientObservationConvention` to append low-cardinality `cycles.*` attribution tags to chat-client traces. Auto-configured as a bean, which Spring AI attaches to the auto-configured `ChatClient.Builder` |
 
 ## Public surface added in 0.3.0-SNAPSHOT
 
@@ -140,7 +152,7 @@ The Spring AI starter does not own its own protocol — it delegates to the Cycl
 | Key | Type | Default | Notes |
 |---|---|---|---|
 | `cycles.spring-ai.token-estimator-encoding` | string | _unset_ | When non-null/non-blank AND jtokkit is on the classpath, the auto-config registers `JtokkitPromptTokenEstimator` with this encoding instead of `CharsPerTokenEstimator`. Valid values (case-insensitive): `cl100k_base`, `o200k_base`, `p50k_base`, `p50k_edit`, `r50k_base`. Unknown values fail bean initialization at app startup (not silently at first call). When property set but jtokkit absent, the auto-config logs a WARN and falls back to chars/4. |
-| `cycles.spring-ai.emit-reservation-id-on-trace` | boolean | `true` | When `true`, the `CyclesChatClientObservationConvention` emits the active `cycles.reservation_id` as a high-cardinality KeyValue on chat-client observations. Default is `true` because the convention itself is already opt-in (users apply via `builder.observationConvention(...)`). Set to `false` to omit when tracing backend charges by unique tag-value combinations. |
+| `cycles.spring-ai.emit-reservation-id-on-trace` | boolean | `true` | When `true`, the `CyclesChatClientObservationConvention` emits the active `cycles.reservation_id` as a high-cardinality KeyValue on chat-client observations. Default is `true`. Set to `false` to omit when tracing backend charges by unique tag-value combinations. |
 
 ## Auto-configuration conditions
 
@@ -159,7 +171,7 @@ When active, it registers (each with `@ConditionalOnMissingBean` semantics so us
 - `CyclesBudgetStreamAdvisor` — the streaming chat advisor.
 - A name-conditional `ChatClientCustomizer` (bean name `cyclesChatClientCustomizer`) that attaches both advisors via `builder.defaultAdvisors(callAdvisor, streamAdvisor)`. Name-keyed so it doesn't back off in the presence of unrelated `ChatClientCustomizer` beans (memory, RAG, etc.).
 - `CyclesToolGate` — the tool-wrapper factory (not auto-applied to tools).
-- `CyclesChatClientObservationConvention` — the observation convention bean (not auto-attached to builders). As of 0.3.0-SNAPSHOT also emits `cycles.reservation_id` as a high-cardinality KeyValue when applied (controlled by `cycles.spring-ai.emit-reservation-id-on-trace`).
+- `CyclesChatClientObservationConvention` — the observation convention bean (Spring AI attaches it to the auto-configured `ChatClient.Builder`). As of 0.3.0-SNAPSHOT also emits `cycles.reservation_id` as a high-cardinality KeyValue when applied (controlled by `cycles.spring-ai.emit-reservation-id-on-trace`).
 - `CommitRetryEngine` — fallback `JournaledCommitRetryEngine` registration; backs off to the SDK's own engine bean when `CyclesAutoConfiguration` is active. **Added in 0.4.0.**
 
 If any condition fails, none of the above register.
@@ -182,15 +194,15 @@ Future Cycles advisors (`CyclesAuthorityAdvisor` etc.) should follow the same pr
    - `input-cost-per-token` and/or `output-cost-per-token` set + usage present → actual = `(promptTokens × inputRate) + (completionTokens × outputRate)`.
    - Otherwise → actual = estimate (v0.1.0-compatible fallback).
 5. On exception → `POST /v1/reservations/{id}/release` with reason = `chat-call-failed: <ExceptionClass>`, then the original exception is re-thrown.
-6. **Commit failure (0.4.0, applies to all three invocation types):** transient (transport / 5xx / 429 incl. bodyless / retryable code) and 401/403 → scheduled on the `CommitRetryEngine` (429 `Retry-After` honored), never thrown in either fail mode; `RESERVATION_EXPIRED` — or a raw 410 status with no parseable error code — → spend recovered via `POST /v1/events` (commit idempotency key, reservation-time subject/action, `recovered_reservation_id` / `recovery_reason` metadata, no `overage_policy`); `RESERVATION_FINALIZED` / `IDEMPOTENCY_MISMATCH` → warn only; other genuine 4xx → the lifecycle first releases the reservation itself (`POST .../release`, reason `commit_rejected_<code>`), then the historical fail-open/fail-closed policy (the only place it still applies to commits) — no commit site releases a second time; any other non-2xx status (e.g. 3xx) → warn only, no throw, no schedule.
+6. **Commit failure (0.4.0, applies to all three invocation types):** transient (transport / 5xx / 429 incl. bodyless / retryable code) and 401/403 → scheduled on the `CommitRetryEngine` (429 `Retry-After` honored), never thrown in either fail mode; `RESERVATION_EXPIRED` — or a raw 410 status with no parseable error code — → spend recovered via `POST /v1/events` (commit idempotency key, reservation-time subject/action, `recovered_reservation_id` / `recovery_reason` metadata, `overage_policy=ALLOW_IF_AVAILABLE` since 0.4.1); `RESERVATION_FINALIZED` / `IDEMPOTENCY_MISMATCH` → warn only; other genuine 4xx → the lifecycle first releases the reservation itself (`POST .../release`, reason `commit_rejected_<code>`), then the historical fail-open/fail-closed policy (the only place it still applies to commits) — no commit site releases a second time; any other non-2xx status (e.g. 3xx) → warn only, no throw, no schedule.
 
 ### Streaming chat (`chatClient.prompt(...).stream()`)
 
 The entire pipeline is wrapped in `Flux.defer(...)`, so all of the steps below execute on subscription (not at assembly). Each subscription to the returned Flux creates its own reservation; resubscribing produces a fresh reservation.
 
-1. Reservation step is identical to non-streaming, but executes on subscription. Reservation failures (denial, transport) surface as `onError` to the subscriber rather than as a synchronous throw from `adviseStream`.
+1. Reservation step is identical to non-streaming, but executes on subscription. A denial, and with `fail-open=false` any other reservation failure, surfaces as `onError` to the subscriber rather than as a synchronous throw from `adviseStream`. With `fail-open=true`, a failure that is not a denial lets the stream run without a reservation.
 2. If `chain.nextStream(request)` throws during assembly after we reserved → release with reason = `chat-stream-assembly-failed: <ExceptionClass>` and re-throw (becomes `onError`).
-3. On natural completion of the upstream → commit using usage from the **last emitted chunk** (most providers populate `Usage` only on the final chunk; some never do, in which case the fallback chain applies the same as non-streaming). Commit runs inside `concatWith(Mono.defer(...))` before the subscriber observes terminal `onComplete`, so a commit failure in fail-closed mode surfaces as `onError` to the subscriber — same fail-fast behavior as the non-streaming advisor.
+3. On natural completion of the upstream → commit using usage from the **last emitted chunk** (most providers populate `Usage` only on the final chunk; some never do, in which case the fallback chain applies the same as non-streaming). Commit runs inside `concatWith(Mono.defer(...))` before the subscriber observes terminal `onComplete`, so a genuine 4xx commit rejection in fail-closed mode surfaces as `onError` to the subscriber, as the non-streaming advisor throws it. Transient, authentication and expiry failures go to durable recovery and the stream completes normally.
 4. On `onError` → release with reason = `chat-stream-failed: <ExceptionClass>`.
 5. On cancel (subscriber cancels) → release with reason = `chat-stream-cancelled`.
 

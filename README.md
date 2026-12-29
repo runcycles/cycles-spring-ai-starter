@@ -6,7 +6,7 @@
 
 **Spring AI advisor + auto-configuration that adds budget enforcement to `ChatClient` invocations.** Integrates with the [Cycles Protocol](https://github.com/runcycles/cycles-protocol) for runtime authority over LLM spend, multi-tenant agent governance, and tamper-evident audit. Built for production Spring AI applications that need to gate LLM calls *before* they hit the provider.
 
-Per-call lifecycle: **reserve → call → commit** on success, **reserve → call → release** on exception. When the Cycles server denies the reservation, the LLM call never happens and a `CyclesBudgetDeniedException` is thrown. Compatible with Java 21+, Spring Boot 3.5+, and Spring AI 1.0+.
+Per-call lifecycle: **reserve → call → commit** on success, **reserve → call → release** on exception. When the Cycles server denies the reservation, the LLM call never happens and a `CyclesBudgetDeniedException` is thrown. Compatible with Java 21+ and either Spring Boot 3.5 with Spring AI 1.x or Spring Boot 4.x with Spring AI 2.x.
 
 ## Quick start
 
@@ -16,7 +16,7 @@ Per-call lifecycle: **reserve → call → commit** on success, **reserve → ca
 <dependency>
     <groupId>io.runcycles</groupId>
     <artifactId>cycles-spring-ai-starter</artifactId>
-    <version>0.4.2</version>
+    <version>0.4.3</version>
 </dependency>
 ```
 
@@ -94,23 +94,17 @@ Tool gating is opt-in: Spring AI doesn't provide a hook to auto-decorate every r
 
 ### 5. (Optional) Cycles attribution on observability traces
 
-The auto-configured `CyclesChatClientObservationConvention` appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client trace. Apply it explicitly on a `ChatClient.Builder` to opt in:
+The auto-configured `CyclesChatClientObservationConvention` appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client trace. Spring AI attaches it to the auto-configured `ChatClient.Builder`, so you don't need to do anything if your application has an `ObservationRegistry`. If you build a `ChatClient` yourself, pass the bean to the `ChatClient.builder(...)` overload that takes an observation convention.
+
+To leave the Cycles tags off your traces, provide your own primary convention:
 
 ```java
-@Service
-class TracedAgent {
-    private final ChatClient chatClient;
-
-    TracedAgent(ChatClient.Builder builder, CyclesChatClientObservationConvention cyclesConvention) {
-        this.chatClient = builder
-                .observationConvention(cyclesConvention)
-                .build();
-    }
-    // ...
+@Bean
+@Primary
+ChatClientObservationConvention chatClientObservationConvention() {
+    return new DefaultChatClientObservationConvention();
 }
 ```
-
-The bean is auto-configured but NOT auto-attached — applying a convention has cross-cutting trace-visibility implications that should be a deliberate user decision.
 
 ## How it works
 
@@ -141,7 +135,7 @@ Rows are checked top to bottom, and the first match wins.
 
 | Step | Cycles wire call | Reactor signal |
 |---|---|---|
-| Pre-stream | `POST /v1/reservations` | On subscription (inside `Flux.defer`). Reservation failures (denial, transport) surface as `onError` to the subscriber — the reactive-idiomatic shape; handle via `.onErrorResume(...)`. |
+| Pre-stream | `POST /v1/reservations` | On subscription (inside `Flux.defer`). A denial surfaces as `onError` to the subscriber — the reactive-idiomatic shape; handle via `.onErrorResume(...)`. Other reservation failures (transport, 5xx) do too with `fail-open=false`; with `fail-open=true` the stream runs without a reservation. |
 | Stream | (advisor passes chunks through, tracking last seen) | `doOnNext(lastResponse::set)` |
 | Commit on complete | `POST /v1/reservations/{id}/commit` with usage from the last chunk | `concatWith(Mono.defer(...))` after the upstream emits `onComplete`. Commit runs **before** the subscriber observes terminal completion. Since 0.4.0 only a genuine 4xx rejection in fail-closed mode surfaces as `onError` (the lifecycle has already released the rejected reservation with reason `commit_rejected_<code>` before the error — the stream's own `doOnError` release deliberately does not fire for it); transient/auth/expired commit failures go to the durable retry engine and the stream completes normally. |
 | Release on error | `POST /v1/reservations/{id}/release` | `doOnError` |
@@ -157,13 +151,22 @@ Rows are checked top to bottom, and the first match wins.
 | Commit on success | `POST /v1/reservations/{id}/commit` with `default-estimate` as actual | After delegate returns |
 | Release on exception | `POST /v1/reservations/{id}/release` | Wrapper re-throws original after release |
 
-Both chat advisors are registered automatically via Spring AI's `ChatClientCustomizer` mechanism — `ChatClientAutoConfiguration` discovers customizer beans and applies them to the builder. **Simply exposing a `CallAdvisor` bean is not enough** in Spring AI 1.0+ — the customizer is the supported wiring path. The tool gate and observation convention are exposed as beans for explicit opt-in (see Quick Start steps 4 and 5).
+Both chat advisors are registered automatically via Spring AI's `ChatClientCustomizer` mechanism — `ChatClientAutoConfiguration` discovers customizer beans and applies them to the builder. **Simply exposing a `CallAdvisor` bean is not enough** in Spring AI 1.0+ — the customizer is the supported wiring path. Spring AI also attaches the observation convention bean (Quick Start step 5). The tool gate is a bean for explicit opt-in (Quick Start step 4).
 
 ## Compatibility
 
 - **Java**: 21+
-- **Spring Boot**: 3.5.x
-- **Spring AI**: 1.0.x (BOM-managed; tested compatible with 1.1.x via the post-scaffold Dependabot bump to 1.1.6)
+- **Spring Boot and Spring AI**, in these pairs. CI runs the test suite on each:
+
+| Spring Boot | Spring AI |
+|---|---|
+| 3.5 | 1.0 or 1.1 |
+| 4.0 | 2.0 |
+| 4.1, 4.2 | 2.1 |
+
+Spring AI 2.x needs Spring Boot 4, so don't combine it with Spring Boot 3.5. Your application chooses the Spring AI version: the starter declares Spring AI as an optional dependency and does not bring it in.
+
+On Spring Boot 4, use 0.4.3 or later. Versions 0.4.0 to 0.4.2 start only if another library, such as Spring AI's OpenAI module, brings in Jackson 2.
 
 ## What's new in `0.4.0`
 
@@ -190,7 +193,7 @@ All known limitations from v0.1.0 are addressed:
 - ✅ **Real `ChatResponse.Usage` extraction on commit** — when the LLM provider returns usage and either `input-cost-per-token` / `output-cost-per-token` are configured (or `estimate-unit=TOKENS`), the advisor commits the actual cost computed from tokens rather than the estimate. Falls back to estimate-as-actual when usage data is missing. Applies to both the call and stream advisors (the stream advisor uses the last chunk that carried usage).
 - ✅ **Prompt-based per-call estimate.** When `cycles.spring-ai.estimate-from-prompt=true` and one of the cost-per-token rates is configured, the pre-call reservation is sized from the prompt's character count (chars / 4 → tokens) rather than the fixed `default-estimate`. Falls back to `default-estimate` when the prompt is empty or rates are zero.
 - ✅ **`ToolCallback` decoration.** `CyclesToolCallback` wraps any Spring AI `ToolCallback` with the same reserve / commit / release lifecycle. Users opt in via the auto-configured `CyclesToolGate.wrap(...)` factory. Tool reservations report distinct `tool.call` / `spring-ai-tool:<name>` action labels so they're separable from chat reservations in audit history.
-- ✅ **`ObservationConvention` for chat-client traces.** `CyclesChatClientObservationConvention` extends Spring AI's default convention and appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client observation. Auto-configured as a bean but NOT auto-attached — users apply it explicitly via `chatClientBuilder.observationConvention(cyclesConvention)`.
+- ✅ **`ObservationConvention` for chat-client traces.** `CyclesChatClientObservationConvention` extends Spring AI's default convention and appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client observation. Spring AI attaches the bean to the auto-configured `ChatClient.Builder`; see Quick Start step 5 to turn it off.
 
 ## Configuration reference
 
@@ -208,7 +211,7 @@ All known limitations from v0.1.0 are addressed:
 | `cycles.spring-ai.tool-action-kind` | `tool.call` | Action.kind label reported for `CyclesToolCallback`-wrapped tool invocations (distinct from chat's `action-kind`). |
 | `cycles.spring-ai.tool-action-name-prefix` | `spring-ai-tool:` | Prefix prepended to the wrapped tool's name to produce the action.name label (e.g. `spring-ai-tool:get_weather`). |
 | `cycles.spring-ai.token-estimator-encoding` | _unset_ | When set AND jtokkit is on the classpath, swaps the default chars/4 prompt-token estimator for real BPE encoding. Values: `cl100k_base` (gpt-3.5-turbo, gpt-4), `o200k_base` (gpt-4o family), `p50k_base` / `p50k_edit` / `r50k_base` (older models). Requires adding `com.knuddels:jtokkit:1.1.0` to your app's pom; the dep is `optional=true` on this starter. |
-| `cycles.spring-ai.emit-reservation-id-on-trace` | `true` | When the `CyclesChatClientObservationConvention` is applied, emit the active `cycles.reservation_id` as a high-cardinality KeyValue on chat-client observations (enables trace ↔ reservation correlation). Set false to omit when your tracing backend charges by unique tag-value combinations. |
+| `cycles.spring-ai.emit-reservation-id-on-trace` | `true` | When the `CyclesChatClientObservationConvention` is in use (the default), emit the active `cycles.reservation_id` as a high-cardinality KeyValue on chat-client observations (enables trace ↔ reservation correlation). Set false to omit when your tracing backend charges by unique tag-value combinations. |
 
 Connection + subject properties (`cycles.base-url`, `cycles.api-key`, `cycles.tenant`, etc.) come from [`cycles-client-java-spring`](https://github.com/runcycles/cycles-spring-boot-starter) — see that repo's README for the full list.
 
@@ -275,7 +278,7 @@ public PromptTokenEstimator anthropicTokenEstimator() {
 
 ### Trace ↔ reservation correlation
 
-The `CyclesChatClientObservationConvention` (Quick Start step 5) emits `cycles.reservation_id` as a high-cardinality KeyValue on every chat-client observation when applied. The advisor stores the reservation id in `request.context()` after a successful reserve; the convention reads it at observation-stop time. Disable via:
+The `CyclesChatClientObservationConvention` (Quick Start step 5) emits `cycles.reservation_id` as a high-cardinality KeyValue on the observation of every chat call that holds a reservation (a call that ran without one under `fail-open=true` has no ID to emit). The advisor stores the reservation id in `request.context()` after a successful reserve; the convention reads it at observation-stop time. Disable via:
 
 ```yaml
 cycles:

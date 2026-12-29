@@ -141,9 +141,8 @@ public class CyclesSpringAiProperties {
      * When true, the {@code CyclesChatClientObservationConvention} emits the active
      * Cycles {@code reservation_id} as a high-cardinality KeyValue on each chat-client
      * observation, enabling trace ↔ reservation correlation in your tracing backend.
-     * Default is true — the convention itself is already opt-in (users explicitly
-     * apply it via {@code chatClientBuilder.observationConvention(...)}), so anyone
-     * who has opted in to the convention almost certainly wants the correlation tag.
+     * Default is true. Spring AI attaches the convention to the auto-configured
+     * {@code ChatClient.Builder}, so the tag appears unless this is turned off.
      * Set to false to omit the reservation_id (e.g. if your tracing backend charges
      * by unique tag-value combinations and per-call IDs blow your budget).
      *
