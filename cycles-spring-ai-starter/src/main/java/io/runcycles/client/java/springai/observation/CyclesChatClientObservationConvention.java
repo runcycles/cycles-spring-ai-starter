@@ -8,13 +8,10 @@ import org.springframework.ai.chat.client.ChatClientRequest;
 import org.springframework.ai.chat.client.observation.ChatClientObservationContext;
 import org.springframework.ai.chat.client.observation.DefaultChatClientObservationConvention;
 
-import java.util.Map;
-
 /**
  * Spring AI observation convention that augments chat-client traces with Cycles
- * attribution tags. Inherits Spring AI's default low-cardinality keys (request type,
- * advisor count, etc.) and appends the static attribution dimensions configured on
- * this app's Cycles starter:
+ * attribution tags. Keeps all of Spring AI's default keys and appends the static
+ * attribution dimensions configured on this app's Cycles starter:
  *
  * <ul>
  *   <li>{@code cycles.tenant}</li>
@@ -69,43 +66,19 @@ public class CyclesChatClientObservationConvention extends DefaultChatClientObse
 
     @Override
     public KeyValues getHighCardinalityKeyValues(ChatClientObservationContext context) {
-        // Intentionally does NOT call super.getHighCardinalityKeyValues — Spring AI's
-        // default implementation accesses several request fields (prompt(), options,
-        // instructions) and can NPE if any are null. Our use case only cares about
-        // the cycles.reservation_id KeyValue, so we emit just that. If Spring AI ever
-        // adds high-cardinality defaults we care about, we can chain super back in
-        // with appropriate null-guards.
-        if (!springAiProperties.isEmitReservationIdOnTrace()) {
+        ChatClientRequest request = context == null ? null : context.getRequest();
+        if (request == null || request.prompt() == null || request.context() == null) {
+            // Spring AI always supplies these; its default values cannot be read without them.
             return KeyValues.empty();
         }
-        String reservationId = extractReservationId(context);
-        if (reservationId == null) {
-            return KeyValues.empty();
+        KeyValues defaults = super.getHighCardinalityKeyValues(context);
+        // The advisor stores the ID after a successful reserve. There is none when a
+        // fail-open call runs without a reservation.
+        Object reservationId = request.context().get(CyclesObservationContextKeys.RESERVATION_ID);
+        if (reservationId == null || !springAiProperties.isEmitReservationIdOnTrace()) {
+            return defaults;
         }
-        return KeyValues.of(KeyValue.of(CyclesObservationContextKeys.RESERVATION_ID, reservationId));
-    }
-
-    /**
-     * Reads the reservation_id from the request's context map. The advisor stashes
-     * it there after a successful reserve (see
-     * {@link CyclesObservationContextKeys#RESERVATION_ID}). Returns null when no
-     * reservation was attached — e.g. fail-open reserve skipped, or the user opted
-     * out of observation-side reservation correlation.
-     */
-    private static String extractReservationId(ChatClientObservationContext context) {
-        if (context == null) {
-            return null;
-        }
-        ChatClientRequest request = context.getRequest();
-        if (request == null) {
-            return null;
-        }
-        Map<String, Object> ctx = request.context();
-        if (ctx == null) {
-            return null;
-        }
-        Object value = ctx.get(CyclesObservationContextKeys.RESERVATION_ID);
-        return value == null ? null : value.toString();
+        return defaults.and(KeyValue.of(CyclesObservationContextKeys.RESERVATION_ID, reservationId.toString()));
     }
 
     private KeyValues cyclesKeyValues() {

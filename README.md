@@ -16,7 +16,7 @@ Per-call lifecycle: **reserve → call → commit** on success, **reserve → ca
 <dependency>
     <groupId>io.runcycles</groupId>
     <artifactId>cycles-spring-ai-starter</artifactId>
-    <version>0.4.3</version>
+    <version>0.4.4</version>
 </dependency>
 ```
 
@@ -94,7 +94,7 @@ Tool gating is opt-in: Spring AI doesn't provide a hook to auto-decorate every r
 
 ### 5. (Optional) Cycles attribution on observability traces
 
-The auto-configured `CyclesChatClientObservationConvention` appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client trace. Spring AI attaches it to the auto-configured `ChatClient.Builder`, so you don't need to do anything if your application has an `ObservationRegistry`. If you build a `ChatClient` yourself, pass the bean to the `ChatClient.builder(...)` overload that takes an observation convention.
+The auto-configured `CyclesChatClientObservationConvention` appends low-cardinality Cycles attribution tags (`cycles.tenant`, `cycles.workspace`, `cycles.app`, `cycles.action_kind`, `cycles.action_name`) to every chat-client trace and keeps the values that Spring AI adds by default. The tenant, workspace and app tags are the configured defaults, not the output of a custom `SubjectResolver`. Spring AI attaches it to the auto-configured `ChatClient.Builder`, so you don't need to do anything if your application has an `ObservationRegistry`. If you build a `ChatClient` yourself, pass the bean to the `ChatClient.builder(...)` overload that takes an observation convention.
 
 To leave the Cycles tags off your traces, provide your own primary convention:
 
@@ -180,7 +180,7 @@ Fixes the commit-durability defect: previously a failed commit was one synchrono
 
 Three new extension points and a trace-correlation tag, on top of v0.2.0's full feature surface:
 
-- ✅ **Pluggable `SubjectResolver`** — multi-tenant agents can route the Cycles `Subject` per call (tenant from `@AuthenticationPrincipal`, request header, thread-local, etc.) instead of using the static property defaults. Register a `SubjectResolver` bean and the auto-config's default backs off via `@ConditionalOnMissingBean`. See [Extension points](#extension-points) below.
+- ✅ **Pluggable `SubjectResolver`** — multi-tenant agents can route the Cycles `Subject` per call (for example one workspace per customer) instead of using the static property defaults. Register a `SubjectResolver` bean and the auto-config's default backs off via `@ConditionalOnMissingBean`. See [Extension points](#extension-points) below.
 - ✅ **Pluggable `PromptTokenEstimator`** — replace the v0.2.0 `chars / 4` heuristic with real BPE tokenization. The starter ships a jtokkit-based estimator (`cl100k_base` / `o200k_base` etc. — opt in via `cycles.spring-ai.token-estimator-encoding`) or you can supply your own bean for provider-specific tokenizers.
 - ✅ **`cycles.reservation_id` on chat traces** — the `CyclesChatClientObservationConvention` now emits the active reservation id as a high-cardinality KeyValue on every chat-client observation, enabling trace ↔ Cycles reservation correlation in your tracing backend. Opt-out via `cycles.spring-ai.emit-reservation-id-on-trace=false`.
 - ✅ **End-to-end integration test** — the test bundle now boots a Spring context with the real auto-configuration and verifies the advisor attachment + reserve/commit lifecycle through a stub `ChatModel`. Closes the "what if a regression breaks the wiring but unit tests still pass?" gap.
@@ -221,22 +221,24 @@ The starter exposes three pluggable beans so you can replace the defaults withou
 
 ### Per-call subject routing — `SubjectResolver`
 
-By default the starter reads tenant/workspace/app/etc. from `cycles.*` properties on every reservation, so every call from a given app gets the same Cycles `Subject`. Multi-tenant SaaS agents need per-request attribution. Register a `SubjectResolver` bean and the advisor calls it per request:
+By default the starter reads tenant/workspace/app/etc. from `cycles.*` properties on every reservation, so every call from a given app gets the same Cycles `Subject`. To attribute calls to your customers, register a `SubjectResolver` bean and the advisor calls it per request. The Cycles server rejects a request whose tenant differs from the API key's tenant with `403 FORBIDDEN`, and the auto-configured client uses one key, so keep `tenant` at that key's tenant and put the customer in `workspace`:
 
 ```java
 @Bean
-public SubjectResolver tenantAwareSubjectResolver(CyclesProperties defaults) {
+public SubjectResolver customerSubjectResolver(CyclesProperties defaults) {
     return request -> {
         var auth = SecurityContextHolder.getContext().getAuthentication();
-        String tenant = (auth != null && auth.isAuthenticated()) ? auth.getName() : defaults.getTenant();
+        String customer = (auth != null && auth.isAuthenticated()) ? customerIdOf(auth) : defaults.getWorkspace();
         return Subject.builder()
-                .tenant(tenant)
-                .workspace(defaults.getWorkspace())
+                .tenant(defaults.getTenant())
+                .workspace(customer)
                 .app(defaults.getApp())
                 .build();
     };
 }
 ```
+
+`customerIdOf` stands for your own lookup from the login to a stable customer ID. Don't use the login name itself: users of one customer would get separate workspaces, and the server rejects characters such as `@`. Spring Security also reports an anonymous request as authenticated, so the lookup has to handle it. The resolver runs on the thread that makes the call or subscribes to the stream, so the security context must be available there.
 
 The `request` parameter is the originating `ChatClientRequest` (or `null` on the tool-gating path — tool callbacks don't carry a request). Implementations should handle `null` defensively, typically by falling back to the property defaults.
 
@@ -302,7 +304,7 @@ The two Java integrations are **complementary, not competing** — they target d
 | Granularity | Method-level, explicit opt-in | Framework-level, transparent |
 | Call-site changes | Yes — annotate methods with `@Cycles` | No — wired automatically |
 | Estimate computation | SpEL: `@Cycles("#tokens * 10")` (dynamic per-call) | `default-estimate`, or prompt-char × token-rate when `estimate-from-prompt=true` |
-| Subject routing | SpEL: can pull tenant from method args | Property defaults, or per-call via a custom `SubjectResolver` bean (see [Extension points](#extension-points)) |
+| Subject routing | SpEL: can pull the workspace from method args | Property defaults, or per-call via a custom `SubjectResolver` bean (see [Extension points](#extension-points)) |
 | Knows about LLMs? | No — generic | Yes — Spring AI ChatClient specific |
 | Scope | Any cost-incurring Java code | Only Spring AI chat calls |
 
@@ -314,7 +316,7 @@ In one line: the Java/Spring starter is a **method-level** integration where you
 
 - You call LLMs through code that is **not** Spring AI's `ChatClient` — direct HTTP calls, custom OpenAI / Anthropic / Bedrock SDKs, LangChain4j, in-house wrappers, etc.
 - You want **per-method dynamic estimates** via SpEL (e.g. `@Cycles("#tokens * 10")` where `#tokens` is a method arg).
-- You want **per-method subject routing** — extract tenant from a DTO, request context, or thread-local.
+- You want **per-method subject routing** — take the workspace from a DTO, request context, or thread-local.
 - You want **explicit control** over which methods are gated, not blanket coverage.
 - You're cost-gating non-LLM operations: vector-store queries, document processing, third-party metered APIs.
 - You're not using Spring AI at all.
