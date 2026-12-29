@@ -5,6 +5,17 @@ All notable changes to `cycles-spring-ai-starter` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.4] — 2026-12-29
+
+### Fixed
+
+- **Spring AI's own trace values are kept.** `CyclesChatClientObservationConvention` replaced the high-cardinality values that Spring AI puts on chat traces by default: advisor names, conversation ID and tool names. They were missing whenever the Cycles convention was in use, also with `cycles.spring-ai.emit-reservation-id-on-trace=false`. The convention now adds `cycles.reservation_id` to them.
+- **After upgrading,** chat traces carry these values again whenever Spring AI supplies them. If your tracing backend charges by unique tag values, or conversation IDs must not appear there, filter them with a Micrometer `ObservationFilter`.
+
+### Documentation
+
+- **The `SubjectResolver` example works with a normal API key.** It set the tenant from the login name, but the Cycles server returns `403 FORBIDDEN` when the tenant differs from the API key's tenant. The README and Javadoc now keep the tenant and set the workspace.
+
 ## [0.4.3] — 2026-12-29
 
 ### Fixed

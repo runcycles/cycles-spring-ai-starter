@@ -11,7 +11,7 @@ import org.springframework.ai.chat.client.ChatClientRequest;
  * application gets the same subject.
  *
  * <p>This preserves the v0.1.0 / v0.2.0 behavior. Users who need per-request subject
- * routing (e.g. tenant from an authenticated principal) supply their own
+ * routing (e.g. one workspace per customer) supply their own
  * {@link SubjectResolver} bean; the auto-configuration registers this implementation
  * only when no user-provided bean is present.
  */

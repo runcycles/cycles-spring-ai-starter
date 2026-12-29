@@ -90,8 +90,7 @@ public class CyclesSpringAiAutoConfiguration {
      * {@link CyclesProperties} on every call (v0.1.0 / v0.2.0 behavior).
      *
      * <p>Multi-tenant agents typically supply their own {@code SubjectResolver} bean
-     * to route attribution per request (e.g. tenant from an authenticated principal,
-     * a request header, or a thread-local). {@link ConditionalOnMissingBean} backs
+     * to route attribution per request (e.g. one workspace per customer). {@link ConditionalOnMissingBean} backs
      * this default off when a user bean is registered.
      *
      * @param cyclesProperties SDK-level configuration carrying the subject defaults.

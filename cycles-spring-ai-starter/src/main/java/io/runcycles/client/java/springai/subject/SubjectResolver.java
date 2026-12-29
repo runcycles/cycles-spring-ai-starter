@@ -9,21 +9,27 @@ import org.springframework.ai.chat.client.ChatClientRequest;
  * <p>The default auto-configured implementation ({@code PropertiesSubjectResolver}) reads
  * tenant/workspace/app/workflow/agent/toolset from {@code CyclesProperties}, so every
  * call from a given app gets the same subject. Multi-tenant agents typically need
- * per-request attribution — extract the tenant from an authenticated principal, a request
- * header, or a thread-local. To do that, register your own {@code SubjectResolver} bean;
+ * per-request attribution, for example one workspace per customer. To do that, register your own {@code SubjectResolver} bean;
  * the default backs off via {@code @ConditionalOnMissingBean}.
  *
- * <p>Example: tenant from Spring Security principal.
+ * <p>Keep the tenant at the one that the configured API key belongs to: the Cycles server
+ * rejects any other with {@code 403 FORBIDDEN}. Subject values may contain only letters,
+ * digits, {@code _}, {@code .} and {@code -}, so don't pass a login name such as an email
+ * address.
+ *
+ * <p>Example: workspace from the Spring Security principal, where {@code customerIdOf} is
+ * your own lookup from the login to a stable customer ID. Spring Security also reports an
+ * anonymous request as authenticated, so the lookup has to handle it.
  *
  * <pre>{@code
  * @Bean
- * public SubjectResolver tenantAwareSubjectResolver(CyclesProperties defaults) {
+ * public SubjectResolver customerSubjectResolver(CyclesProperties defaults) {
  *     return request -> {
  *         var auth = SecurityContextHolder.getContext().getAuthentication();
- *         String tenant = (auth != null && auth.isAuthenticated()) ? auth.getName() : defaults.getTenant();
+ *         String customer = (auth != null && auth.isAuthenticated()) ? customerIdOf(auth) : defaults.getWorkspace();
  *         return Subject.builder()
- *                 .tenant(tenant)
- *                 .workspace(defaults.getWorkspace())
+ *                 .tenant(defaults.getTenant())
+ *                 .workspace(customer)
  *                 .app(defaults.getApp())
  *                 .build();
  *     };

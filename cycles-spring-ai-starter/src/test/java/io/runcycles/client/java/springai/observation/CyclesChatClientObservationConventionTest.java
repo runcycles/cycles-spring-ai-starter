@@ -7,18 +7,27 @@ import io.runcycles.client.java.springai.autoconfigure.CyclesSpringAiProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClientRequest;
+import org.springframework.ai.chat.client.advisor.api.Advisor;
 import org.springframework.ai.chat.client.observation.ChatClientObservationContext;
+import org.springframework.ai.chat.client.observation.DefaultChatClientObservationConvention;
+import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.prompt.Prompt;
+import org.springframework.ai.model.tool.ToolCallingChatOptions;
 import org.springframework.ai.observation.AiOperationMetadata;
+import org.springframework.ai.tool.ToolCallback;
+import org.springframework.ai.tool.definition.ToolDefinition;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -138,23 +147,47 @@ class CyclesChatClientObservationConventionTest {
         assertThat(highCard).noneMatch(kv -> kv.getKey().equals("cycles.reservation_id"));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void keepsSpringAiHighCardinalityValues(boolean emitReservationId) {
+        // Replacing Spring AI's convention must not hide what it puts on traces by default.
+        springAiProperties.setEmitReservationIdOnTrace(emitReservationId);
+        Advisor advisor = mock(Advisor.class);
+        when(advisor.getName()).thenReturn("memory");
+        doReturn(List.of(advisor)).when(context).getAdvisors();
+        ChatClientRequest request = stubRequest(new HashMap<>(Map.of(
+                CyclesObservationContextKeys.RESERVATION_ID, "res-merge",
+                ChatMemory.CONVERSATION_ID, "conv-1")));
+        ToolDefinition definition = mock(ToolDefinition.class);
+        lenient().when(definition.name()).thenReturn("lookup");
+        ToolCallback tool = mock(ToolCallback.class);
+        lenient().when(tool.getToolDefinition()).thenReturn(definition);
+        ToolCallingChatOptions options = mock(ToolCallingChatOptions.class);
+        lenient().when(options.getToolCallbacks()).thenReturn(List.of(tool));
+        when(request.prompt()).thenReturn(new Prompt(List.of(new UserMessage("test")), options));
+        when(context.getRequest()).thenReturn(request);
+        KeyValues springAi = new DefaultChatClientObservationConvention().getHighCardinalityKeyValues(context);
+        assertThat(springAi).extracting(KeyValue::getValue).hasSize(3)
+                .anyMatch(value -> value.contains("memory"))
+                .anyMatch(value -> value.contains("conv-1"))
+                .anyMatch(value -> value.contains("lookup"));
+
+        KeyValues highCard = new CyclesChatClientObservationConvention(cyclesProperties, springAiProperties)
+                .getHighCardinalityKeyValues(context);
+
+        KeyValues expected = emitReservationId
+                ? springAi.and(KeyValue.of("cycles.reservation_id", "res-merge")) : springAi;
+        assertThat(highCard).containsExactlyElementsOf(expected);
+    }
+
     @Test
-    void onlyEmitsReservationIdAsHighCardinalityKey() {
-        // We deliberately don't inherit super.getHighCardinalityKeyValues (NPEs on
-        // insufficiently-stubbed requests, and Spring AI's defaults don't include
-        // anything we currently care about). Confirm the only high-card key we emit
-        // is cycles.reservation_id.
-        Map<String, Object> ctx = new HashMap<>();
-        ctx.put(CyclesObservationContextKeys.RESERVATION_ID, "res-merge");
-        ChatClientRequest request = stubRequest(ctx);
-        lenient().when(context.getRequest()).thenReturn(request);
+    void emitsNothingWhenTheRequestHasNoPrompt() {
+        when(context.getRequest()).thenReturn(mock(ChatClientRequest.class));
 
-        CyclesChatClientObservationConvention convention =
-                new CyclesChatClientObservationConvention(cyclesProperties, springAiProperties);
+        KeyValues highCard = new CyclesChatClientObservationConvention(cyclesProperties, springAiProperties)
+                .getHighCardinalityKeyValues(context);
 
-        KeyValues highCard = convention.getHighCardinalityKeyValues(context);
-        assertThat(highCard).hasSize(1);
-        assertThat(highCard).contains(KeyValue.of("cycles.reservation_id", "res-merge"));
+        assertThat(highCard).isEmpty();
     }
 
     @Test

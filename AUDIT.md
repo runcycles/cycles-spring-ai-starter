@@ -1,5 +1,15 @@
 # AUDIT.md — cycles-spring-ai-starter
 
+## 2026-12-29 — Keep Spring AI's own trace values; SubjectResolver examples (0.4.4)
+
+**Problem.** `CyclesChatClientObservationConvention.getHighCardinalityKeyValues` did not call the superclass. Spring AI attaches this bean to the auto-configured `ChatClient.Builder` in place of its default convention, so chat traces lost the advisor names, conversation ID and tool names that Spring AI adds by default. This also happened with `emit-reservation-id-on-trace=false`. A code comment gave the reason: the superclass can throw when request fields are null, and its values were not needed. Spring AI always supplies those fields.
+
+**Change.** The method returns the superclass values and appends `cycles.reservation_id` when the property is on and the call holds a reservation. With a null context, request, prompt or context map, none of which Spring AI produces, it returns no values. Traces gain up to three values after the upgrade; the changelog says how to filter them.
+
+**Examples.** The README and the Javadoc of `SubjectResolver`, `PropertiesSubjectResolver` and the auto-configuration derived the tenant from the login. The Cycles server rejects a subject whose tenant differs from the API key's tenant with 403, and the starter uses one key. The examples now keep the tenant and set the workspace. Found by the reviews of cycles-docs #1124, which corrected the docs site.
+
+**Tests.** The new test compares the result with `DefaultChatClientObservationConvention` for a request with an advisor, a conversation ID and a tool, with the reservation ID on and off. The same compiled classes pass all 210 tests on Spring Boot 3.5.16 with Spring AI 1.0.9 and 1.1.8, 4.0.11 with 2.0.4, and 4.1.4 and 4.2.1 with 2.1.1. Coverage is 97.0% instruction, 97.2% line and 98.3% branch.
+
 ## 2026-12-29 — Client 0.3.5: starts on Spring Boot 4 without another source of Jackson 2 (0.4.3)
 
 **Problem.** `cycles-client-java-spring` 0.3.4 uses Jackson 2 classes without declaring the dependency. Spring Boot 4 brings in Jackson 3, so this starter failed at startup there unless another library supplied Jackson 2. Spring AI's OpenAI and Anthropic modules do; its Ollama module does not.
