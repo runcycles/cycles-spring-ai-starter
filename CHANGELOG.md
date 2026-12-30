@@ -5,6 +5,21 @@ All notable changes to `cycles-spring-ai-starter` will be documented in this fil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.5] — 2026-12-30
+
+### Security
+
+- **Jackson 2.21.10 through client 0.3.6.** The starter now depends on `cycles-client-java-spring` 0.3.6, which moves Jackson 2 from 2.21.9 to 2.21.10. That version fixes CVE-2026-142546, CVE-2026-150521 and GHSA-268j-6pjg-73vh in `jackson-databind`, and CVE-2026-142547 in `jackson-core`. It normally reaches applications whose build does not manage Jackson. A build that enforces Spring Boot's versions keeps the Jackson version of its Spring Boot release, which is 2.21.9 or older today, so override it there:
+  - With `spring-boot-starter-parent` or the `io.spring.dependency-management` plugin, set `jackson-bom.version` (Spring Boot 3.5) or `jackson-2-bom.version` (Spring Boot 4) to `2.21.10`.
+  - With the `spring-boot-dependencies` BOM imported in Maven, import `com.fasterxml.jackson:jackson-bom` 2.21.10 before it.
+- **On Spring Boot 4, check Jackson 3 as well.** The three CVEs also affect Jackson 3 before 3.1.10. Spring Boot 4 uses Jackson 3, and 4.0.11, 4.1.4 and 4.2.1 manage 3.1.9. Upgrading this starter does not change that version. Set `jackson-bom.version` to `3.1.10`, or import `tools.jackson:jackson-bom` 3.1.10 before the Spring Boot BOM.
+
+### Changed
+
+- `aspectjweaver`, which also comes with the client, is 1.9.27 instead of 1.9.25.1 where the application does not manage it.
+
+No API, configuration or behaviour change in the starter.
+
 ## [0.4.4] — 2026-12-29
 
 ### Fixed

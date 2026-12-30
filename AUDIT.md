@@ -1,5 +1,17 @@
 # AUDIT.md — cycles-spring-ai-starter
 
+## 2026-12-30 — Client 0.3.6: Jackson 2.21.10 (0.4.5)
+
+**Problem.** Jackson 2.21.9 is affected by CVE-2026-142546, CVE-2026-150521 and GHSA-268j-6pjg-73vh in `jackson-databind`, and by CVE-2026-142547 in `jackson-core`. This starter does not declare Jackson; it gets it from `cycles-client-java-spring`. Client 0.3.6 (cycles-spring-boot-starter #158) moves to 2.21.10, but 0.4.4 pins client 0.3.5, so its users did not get the fix from this starter.
+
+**Change.** The client dependency moves to 0.3.6. No starter code changes. Client 0.3.6 also moves `aspectjweaver` from 1.9.25.1 to 1.9.27.
+
+**Who gets it.** Resolved with Maven for sample applications: without managed versions, 0.4.4 gives Jackson 2.21.9 and 0.4.5 gives 2.21.10. With `spring-boot-starter-parent` 3.5.16 or 4.2.1, Spring Boot's own version applies (2.21.4 and 2.21.9) until the application overrides it. The overrides in the changelog give 2.21.10 with the 3.5.16 and 4.2.1 parents and with the imported 4.2.1 BOM. `jackson-core` has the same version as `jackson-databind` in every case.
+
+**Jackson 3.** The three CVEs also affect Jackson 3 before 3.1.10, and Spring Boot 4.0.11, 4.1.4 and 4.2.1 manage 3.1.9. The starter does not use or declare Jackson 3, so this is for the application to override; the changelog says how.
+
+**Tests.** The same compiled classes pass all 210 tests on Spring Boot 3.5.16 with Spring AI 1.0.9 and 1.1.8, 4.0.11 with 2.0.4, and 4.1.4 and 4.2.1 with 2.1.1. CI runs these pairs with the Jackson version that each Spring Boot release manages. All five also pass locally with Jackson 2.21.10, and the three Spring Boot 4 pairs with Jackson 3.1.10 as well. Coverage is unchanged: 97.0% instruction, 97.2% line and 98.3% branch.
+
 ## 2026-12-29 — Keep Spring AI's own trace values; SubjectResolver examples (0.4.4)
 
 **Problem.** `CyclesChatClientObservationConvention.getHighCardinalityKeyValues` did not call the superclass. Spring AI attaches this bean to the auto-configured `ChatClient.Builder` in place of its default convention, so chat traces lost the advisor names, conversation ID and tool names that Spring AI adds by default. This also happened with `emit-reservation-id-on-trace=false`. A code comment gave the reason: the superclass can throw when request fields are null, and its values were not needed. Spring AI always supplies those fields.
