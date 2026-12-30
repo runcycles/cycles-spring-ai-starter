@@ -2,7 +2,7 @@
 
 This file tracks known coverage shortfalls against the project's **95%-or-higher coverage rule** (see [CLAUDE.md](./CLAUDE.md)). Entries are removed as gaps are closed.
 
-## Current state (0.4.4)
+## Current state (0.4.5)
 
 - Library (`cycles-spring-ai-starter`): **97.0% instruction, 97.2% line and 98.3% branch coverage**, from 210 tests in 14 test files. The build fails below 95% instruction coverage.
 - Demo module (`cycles-spring-ai-demo`): not subject to the rule (not published). CI runs its startup test.
